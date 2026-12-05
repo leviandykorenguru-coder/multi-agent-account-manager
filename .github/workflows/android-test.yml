@@ -1,0 +1,59 @@
+name: Build optimized Android test APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android arm64 optimized test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      NDK_VERSION: 28.2.13676358
+      BUILD_TOOLS: 37.0.0
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install Android SDK and NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platforms;android-37.0" "build-tools;$BUILD_TOOLS" "ndk;$NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+      - run: npm ci
+      - run: npm run tauri -- android init --ci --skip-targets-install
+      - name: Build optimized arm64 release APK
+        run: npm run tauri -- android build --apk --target aarch64 --ci
+      - name: Sign test APK
+        run: |
+          umask 077
+          keytool -genkeypair -v -keystore "$RUNNER_TEMP/test.keystore" -storepass android -keypass android -alias testkey -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Multi Akun Test, OU=Andy Kore, O=Andy Kore, L=Waingapu, ST=Nusa Tenggara Timur, C=ID"
+          unsigned_apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*-unsigned.apk' -type f | head -n 1)
+          if [ -z "$unsigned_apk" ]; then
+            echo "Unsigned APK not found" >&2
+            find src-tauri/gen/android/app/build/outputs/apk -type f || true
+            exit 1
+          fi
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign --ks "$RUNNER_TEMP/test.keystore" --ks-key-alias testkey --ks-pass pass:android --key-pass pass:android --out "$RUNNER_TEMP/Multi-Akun-By-Andy-Kore-v2.0-test1-arm64.apk" "$unsigned_apk"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --verbose "$RUNNER_TEMP/Multi-Akun-By-Andy-Kore-v2.0-test1-arm64.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Multi-Akun-By-Andy-Kore-v2.0-test1-arm64
+          path: ${{ runner.temp }}/Multi-Akun-By-Andy-Kore-v2.0-test1-arm64.apk
+          if-no-files-found: error
