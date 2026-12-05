@@ -10225,3 +10225,19 @@ body.wx-col-resizing * {
   color: #f87171;
   background: rgba(239, 68, 68, 0.16);
 }
+.me-credit-card {
+  display: grid;
+  gap: 4px;
+  margin: 0 12px 18px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  color: var(--text-secondary);
+  background: var(--surface, rgba(127, 127, 127, 0.08));
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.me-credit-card strong {
+  color: var(--text-primary);
+  font-size: 14px;
+}

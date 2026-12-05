@@ -1,5 +1,8 @@
 # 叠号 (Multi-Agent Account Manager)
 
+> **Varian uji Multi Akun By Andy Kore 2.0**
+> Dibangun dari mesin asli Apache-2.0 karya **ldjx7**, menggunakan terjemahan Bahasa Indonesia karya **Moh Imam Mukhlish**, dengan panel dan penyesuaian lanjutan oleh **Andy Kore**. Kredit dan lisensi sumber asli wajib dipertahankan pada setiap distribusi.
+
 [![LINUX DO](https://img.shields.io/badge/Community-LINUX%20DO-0064e0?style=flat-square)](https://linux.do/)
 
 > **Catatan Terjemahan & Kredit**  

@@ -6523,7 +6523,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
 
   return `
     <div class="mobile-im-header wx-mob-header">
-      <div class="mobile-im-title">叠号</div>
+      <div class="mobile-im-title">Multi Akun</div>
       <div class="mobile-im-header-actions">
         <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}</button>
       </div>
@@ -6753,9 +6753,17 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
         <div class="me-profile-card">
           ${renderAppLogoSvg("me-profile-logo")}
           <div class="me-profile-meta">
-            <div class="me-profile-name">叠号</div>
+            <div class="me-profile-name">Multi Akun By Andy Kore</div>
             <div class="me-profile-sub">${tHtml("{0} 个账号 · {1} 个群聊 · {2} 个 API/CLI", state.accounts.length, state.groupChats.length, extCount)}</div>
           </div>
+        </div>
+
+        <div class="me-credit-card">
+          <strong>Versi uji 2.0 · Mesin Multi-Agent</strong>
+          <span>Creator mesin asli: ldjx7</span>
+          <span>Terjemahan Indonesia: Moh Imam Mukhlish</span>
+          <span>Panel dan pengembangan lanjutan: Andy Kore</span>
+          <span>Lisensi sumber: Apache License 2.0</span>
         </div>
 
         <div class="me-section-title">${tHtml("账号与协作")}</div>

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Multi Agent",
-  "version": "0.5.0",
-  "identifier": "com.ldjx.accountmanager",
+  "productName": "Multi Akun By Andy Kore",
+  "version": "2.0.0-test.1",
+  "identifier": "com.andykore.multiakun.v2test",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -17,7 +17,7 @@
   },
   "bundle": {
     "active": true,
-    "shortDescription": "Pengelola Multi-Akun Asisten AI",
+    "shortDescription": "Kantor AI dan pengelola multi-akun Muse",
     "targets": ["dmg", "nsis"],
     "macOS": {
       "minimumSystemVersion": "14.0"
