@@ -369,7 +369,7 @@ pub fn parse_account_proxy(raw: &str) -> Result<Option<url::Url>, String> {
   if !SUPPORTS_ACCOUNT_PROXY {
     return Err("当前平台不支持账号代理".to_string());
   }
-  let invalid = || {\n    "Masukkan alamat proksi yang valid (http:// atau socks5://, mendukung user:pass@host:port)"\n      .to_string()\n  };
+  let invalid = || "Masukkan alamat proksi yang valid (http:// atau socks5://, mendukung user:pass@host:port)".to_string();
   if raw.bytes().any(|byte| byte.is_ascii_whitespace()) {
     return Err(invalid());
   }
