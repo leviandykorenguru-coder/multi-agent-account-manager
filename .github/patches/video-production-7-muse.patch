@@ -1,0 +1,337 @@
+diff --git a/package-lock.json b/package-lock.json
+index 7807fef..d1aa4cf 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1,12 +1,12 @@
+ {
+   "name": "multi-agent-account-manager",
+-  "version": "2.0.0-test.1",
++  "version": "2.1.0",
+   "lockfileVersion": 3,
+   "requires": true,
+   "packages": {
+     "": {
+       "name": "multi-agent-account-manager",
+-      "version": "2.0.0-test.1",
++      "version": "2.1.0",
+       "dependencies": {
+         "@tauri-apps/api": "2.12.5"
+       },
+diff --git a/package.json b/package.json
+index e65dc9a..44a5856 100644
+--- a/package.json
++++ b/package.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "multi-agent-account-manager",
+   "private": true,
+-  "version": "2.0.0-test.1",
++  "version": "2.1.0",
+   "type": "module",
+   "scripts": {
+     "dev": "vite",
+diff --git a/src-tauri/src/session_manager.rs b/src-tauri/src/session_manager.rs
+index 63bf82e..7c1b3db 100644
+--- a/src-tauri/src/session_manager.rs
++++ b/src-tauri/src/session_manager.rs
+@@ -21013,12 +21013,50 @@ impl SessionManager {
+       .ok_or_else(|| "未找到对应的群聊".to_string())?;
+     let prev_mode = locked.store.group_chats[idx].workflow_mode;
+     let prev_hops = locked.store.group_chats[idx].max_relay_hops;
++    let prev_roles = locked.store.group_chats[idx].member_roles.clone();
++    if workflow_mode == GroupWorkflowMode::VideoProduction {
++      let muse_members = locked.store.group_chats[idx]
++        .members
++        .iter()
++        .filter(|member| member.provider_id.is_muse())
++        .take(7)
++        .cloned()
++        .collect::<Vec<_>>();
++      if muse_members.len() < 7 {
++        return Err("Mode produksi video memerlukan sedikitnya 7 akun Muse dalam grup".to_string());
++      }
++      let video_roles = [
++        "Koordinator produksi",
++        "Penulis naskah",
++        "Pembuat storyboard",
++        "Perancang prompt visual",
++        "Perancang audio dan narasi",
++        "Pemeriksa kualitas",
++        "Eksekutor pembuatan video",
++      ];
++      for (member, role) in muse_members.into_iter().zip(video_roles) {
++        if let Some(existing) = locked.store.group_chats[idx]
++          .member_roles
++          .iter_mut()
++          .find(|entry| entry.member == member)
++        {
++          existing.role = role.to_string();
++        } else {
++          locked.store.group_chats[idx].member_roles.push(GroupMemberRole {
++            member,
++            role: role.to_string(),
++            cue_agent_uid: None,
++          });
++        }
++      }
++    }
+     locked.store.group_chats[idx].workflow_mode = workflow_mode;
+     locked.store.group_chats[idx].max_relay_hops = clamped_hops;
+ 
+     if let Err(err) = save_store_atomic(&locked.store_path, &locked.store) {
+       locked.store.group_chats[idx].workflow_mode = prev_mode;
+       locked.store.group_chats[idx].max_relay_hops = prev_hops;
++      locked.store.group_chats[idx].member_roles = prev_roles;
+       return Err(err);
+     }
+ 
+@@ -21487,18 +21525,33 @@ impl SessionManager {
+           return Err("没有可接收消息的可用成员（请检查成员登录或配置状态）".to_string());
+         }
+ 
++        let workflow_mode = locked.store.group_chats[g_idx].workflow_mode;
++        let effective_targets = if workflow_mode == GroupWorkflowMode::VideoProduction {
++          let muse_targets = eligible_members
++            .iter()
++            .filter(|(key, _)| key.provider_id.is_muse())
++            .take(7)
++            .map(|(key, _)| key.clone())
++            .collect::<Vec<_>>();
++          if muse_targets.len() < 7 {
++            return Err("Mode produksi video memerlukan 7 akun Muse yang aktif dan sudah login".to_string());
++          }
++          Some(muse_targets)
++        } else {
++          target_members
++        };
++
+         let ts = now_ms();
+         let target_accounts = Self::resolve_group_dispatch_targets_locked(
+           &mut locked,
+           &group_id,
+           &trimmed,
+           &eligible_members,
+-          target_members,
+-          auto_channels,
++          effective_targets,
++          if workflow_mode == GroupWorkflowMode::VideoProduction { None } else { auto_channels },
+           ts,
+         )?;
+ 
+-        let workflow_mode = locked.store.group_chats[g_idx].workflow_mode;
+         let user_id = Uuid::new_v4().hyphenated().to_string();
+         let target_keys: Vec<AccountKey> =
+           target_accounts.iter().map(|(k, _, _)| k.clone()).collect();
+@@ -21523,7 +21576,17 @@ impl SessionManager {
+         let total_targets = target_accounts.len();
+         let mut jobs = Vec::with_capacity(total_targets);
+         for (offset, (member_key, alias, auto_ch)) in target_accounts.into_iter().enumerate() {
+-          let stage_label = if workflow_mode == GroupWorkflowMode::Review && total_targets >= 2 {
++          let stage_label = if workflow_mode == GroupWorkflowMode::VideoProduction {
++            Some([
++              "Perencanaan produksi",
++              "Penulisan naskah",
++              "Pembuatan storyboard",
++              "Perancangan prompt visual",
++              "Perancangan audio",
++              "Pemeriksaan kualitas",
++              "Eksekusi video",
++            ][offset.min(6)].to_string())
++          } else if workflow_mode == GroupWorkflowMode::Review && total_targets >= 2 {
+             if offset == 0 {
+               Some("方案初稿".to_string())
+             } else if offset + 1 == total_targets && total_targets >= 3 {
+@@ -21573,6 +21636,18 @@ impl SessionManager {
+       self.emit_snapshot(app, &snap);
+ 
+       match workflow_mode {
++        GroupWorkflowMode::VideoProduction if dispatch_jobs.len() == 7 => {
++          let mgr = Arc::clone(self);
++          let app_handle = app.clone();
++          let gid = group_id.clone();
++          let uid = user_msg_id.clone();
++          let raw_content = trimmed.clone();
++          tauri::async_runtime::spawn(async move {
++            mgr
++              .run_group_review_pipeline(app_handle, gid, uid, raw_content, dispatch_jobs)
++              .await;
++          });
++        }
+         GroupWorkflowMode::Review if dispatch_jobs.len() >= 2 => {
+           let mgr = Arc::clone(self);
+           let app_handle = app.clone();
+@@ -22811,7 +22886,9 @@ impl SessionManager {
+       .iter()
+       .position(|m| m.id == msg_id)
+       .unwrap_or(group.messages.len());
+-    if group.workflow_mode == GroupWorkflowMode::Review && stage_clean.is_some() {
++    if matches!(group.workflow_mode, GroupWorkflowMode::Review | GroupWorkflowMode::VideoProduction)
++      && stage_clean.is_some()
++    {
+       if let Some(user_pos) = group.messages.iter().position(|m| m.id == user_msg_id) {
+         cutoff = cutoff.min(user_pos);
+       }
+@@ -24483,12 +24560,18 @@ impl SessionManager {
+     raw_user_content: String,
+     jobs: Vec<(usize, AccountKey, String, Option<String>, Option<ProviderId>)>,
+   ) {
++    let is_video_pipeline = jobs
++      .first()
++      .and_then(|job| job.3.as_deref())
++      == Some("Perencanaan produksi");
+     let mut completed: Vec<(String, String)> = Vec::new();
+     for (pos, (idx, member_key, msg_id, stage_label, auto_ch)) in jobs.iter().enumerate() {
+       let is_hark = member_key.provider_id.is_hark();
+       let is_external = member_key.provider_id.is_external();
+       let (stage_inst, fallback_stage_inst, attachment) = if *idx == 0 {
+-        let s = if is_hark {
++        let s = if is_video_pipeline {
++          "Anda adalah Agen 1, Koordinator Produksi. Analisis permintaan video pengguna, tetapkan tujuan, audiens, durasi, rasio layar, gaya, jumlah adegan, serta rencana kerja yang jelas untuk enam agen berikutnya. Jangan membuat video pada tahap ini.".to_string()
++        } else if is_hark {
+           "请针对「当前问题」给出清晰完整的初始方案与关键依据，请直接在回复正文完整输出内容，不要省略。".to_string()
+         } else {
+           "请针对「当前问题」给出清晰完整的初始方案与关键依据。".to_string()
+@@ -24512,7 +24595,17 @@ impl SessionManager {
+           .join("\n\n");
+ 
+         let format_with_body = |body: &str| -> String {
+-          if is_hark {
++          if is_video_pipeline {
++            match stage_label.as_deref() {
++              Some("Penulisan naskah") => format!("Anda adalah Agen 2, Penulis Naskah. Berdasarkan rencana produksi berikut, tulis naskah lengkap per adegan, termasuk narasi/dialog, durasi, dan teks layar. Hasil harus siap diteruskan ke pembuat storyboard:\n{body}"),
++              Some("Pembuatan storyboard") => format!("Anda adalah Agen 3, Pembuat Storyboard. Ubah rencana dan naskah berikut menjadi storyboard berurutan. Untuk setiap adegan tuliskan durasi, komposisi gambar, subjek, aksi, gerakan kamera, transisi, serta narasi/dialog:\n{body}"),
++              Some("Perancangan prompt visual") => format!("Anda adalah Agen 4, Perancang Prompt Visual. Buat prompt video yang rinci dan konsisten untuk setiap adegan berdasarkan storyboard berikut. Sertakan karakter, lingkungan, pencahayaan, gaya, gerakan kamera, aksi, durasi, rasio layar, serta negative prompt bila perlu:\n{body}"),
++              Some("Perancangan audio") => format!("Anda adalah Agen 5, Perancang Audio dan Narasi. Lengkapi paket produksi berikut dengan arahan voice-over, tempo, musik latar, efek suara, sinkronisasi waktu, dan teks subtitle per adegan. Jangan mengubah inti visual:\n{body}"),
++              Some("Pemeriksaan kualitas") => format!("Anda adalah Agen 6, Pemeriksa Kualitas. Periksa seluruh paket produksi berikut: konsistensi karakter, kesinambungan adegan, keamanan konten, durasi, rasio layar, prompt visual, audio, dan subtitle. Perbaiki semua kekurangan lalu keluarkan satu paket final yang siap dieksekusi oleh Agen 7:\n{body}"),
++              Some("Eksekusi video") => format!("Anda adalah Agen 7, Eksekutor Video. Gunakan kemampuan pembuatan video Muse yang tersedia untuk BENAR-BENAR membuat/render video dari paket final berikut. Jangan hanya menjelaskan langkah atau menulis prompt. Jalankan pembuatan videonya, tunggu sampai selesai, lalu kembalikan file/tautan video hasil render beserta ringkasan singkat. Jika perlu persetujuan alat, ajukan persetujuan tersebut:\n{body}"),
++              _ => format!("Lanjutkan tahap produksi video sesuai peran Anda berdasarkan paket berikut:\n{body}"),
++            }
++          } else if is_hark {
+             if stage_label.as_deref() == Some("综合定稿") {
+               format!(
+                 "请结合以下待完善方案与修改建议，为我整理输出最终可直接落地的完整结论，请直接在回复正文完整输出内容，不要省略：\n{body}"
+@@ -24534,7 +24627,9 @@ impl SessionManager {
+           (format_with_body(&full_prev_summary), None, None)
+         } else {
+           let filename = format!("review-stage-{pos}.md");
+-          let attachment_note = if is_hark {
++          let attachment_note = if is_video_pipeline {
++            format!("Baca seluruh paket produksi pada lampiran `{filename}`, lalu jalankan tahap `{}` sesuai peran Anda. Gunakan lampiran sebagai sumber utama dan keluarkan hasil tahap ini secara lengkap.", stage_label.as_deref().unwrap_or("produksi video"))
++          } else if is_hark {
+             if stage_label.as_deref() == Some("综合定稿") {
+               format!(
+                 "请完整阅读我附带的 `{filename}` 文档（内含前期方案与修改建议），为我整理输出最终可直接落地的完整结论，请直接在回复正文完整输出内容，不要省略。"
+diff --git a/src-tauri/src/storage.rs b/src-tauri/src/storage.rs
+index c504eaa..7308a7d 100644
+--- a/src-tauri/src/storage.rs
++++ b/src-tauri/src/storage.rs
+@@ -394,6 +394,7 @@ pub enum GroupWorkflowMode {
+   Parallel,
+   Review,
+   A2aRelay,
++  VideoProduction,
+ }
+ 
+ #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
+index 23583be..b972634 100644
+--- a/src-tauri/tauri.conf.json
++++ b/src-tauri/tauri.conf.json
+@@ -1,7 +1,7 @@
+ {
+   "$schema": "https://schema.tauri.app/config/2",
+   "productName": "Multi Akun By Andy Kore",
+-  "version": "2.0.0-test.1",
++  "version": "2.1.0",
+   "identifier": "com.andykore.multiakun.v2test",
+   "build": {
+     "beforeDevCommand": "npm run dev",
+@@ -17,7 +17,7 @@
+   },
+   "bundle": {
+     "active": true,
+-    "shortDescription": "Kantor AI dan pengelola multi-akun Muse",
++    "shortDescription": "Pengelola multi-akun Muse dengan produksi video 7 agen",
+     "targets": ["dmg", "nsis"],
+     "macOS": {
+       "minimumSystemVersion": "14.0"
+diff --git a/src/main.ts b/src/main.ts
+index 204211d..06c91fa 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -2854,7 +2854,9 @@ function renderDesktopDetailDrawer(
+       null;
+     if (!group) return "";
+     const modeLabel =
+-      group.workflowMode === "review"
++      group.workflowMode === "video_production"
++        ? t("Produksi Video 7 Agen")
++        : group.workflowMode === "review"
+         ? t("串行交叉评审")
+         : group.workflowMode === "a2a_relay"
+           ? t("接力协同 (A2A)")
+@@ -8352,11 +8354,16 @@ function formatComposerHintText(
+ ): string {
+   const inline = extractComposerAtMentions(draft, members);
+   const modeSuffix =
+-    workflowMode === "review"
++    workflowMode === "video_production"
++      ? t(" · Produksi Video 7 Agen")
++      : workflowMode === "review"
+       ? t(" · 评审流（初稿 → 评审 → 定稿）")
+       : workflowMode === "a2a_relay"
+         ? t(" · A2A接力（最多 {0} 跳）", maxRelayHops)
+         : "";
++  if (workflowMode === "video_production") {
++    return t("Mode Produksi Video: tujuh akun Muse bekerja berurutan dari perencanaan sampai render video oleh Agen 7");
++  }
+   if (inline.hasMention) {
+     if (inline.isAll) {
+       return t("检测到 @全体成员：将按排队限流向全员转发{0}", modeSuffix);
+@@ -8758,7 +8765,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
+               .map((m) => {
+                 const selectedIdx = selectedTargets.findIndex((t) => sameAccountKey(t, m.key));
+                 const activeTarget = selectedIdx >= 0;
+-                const orderPrefix = workflowMode === "review" && activeTarget ? `${selectedIdx + 1}·` : "";
++                const orderPrefix = (workflowMode === "review" || workflowMode === "video_production") && activeTarget ? `${selectedIdx + 1}·` : "";
+                 return `<button class="group-target-chip ${activeTarget ? "active" : ""}" data-group-target-provider="${escapeHtml(m.key.providerId)}" data-group-target-uuid="${escapeHtml(m.key.uuid)}" type="button">${orderPrefix}@${escapeHtml(m.alias)}</button>`;
+               })
+               .join("")}
+@@ -8887,6 +8894,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
+                 <button class="workflow-mode-btn ${workflowMode === "parallel" ? "active" : ""}" data-workflow-mode="parallel" type="button">${tHtml("并行")}</button>
+                 <button class="workflow-mode-btn ${workflowMode === "review" ? "active" : ""}" data-workflow-mode="review" type="button">${tHtml("评审")}</button>
+                 <button class="workflow-mode-btn ${workflowMode === "a2a_relay" ? "active" : ""}" data-workflow-mode="a2a_relay" type="button">${tHtml("接力")}</button>
++                <button class="workflow-mode-btn ${workflowMode === "video_production" ? "active" : ""}" data-workflow-mode="video_production" type="button">${tHtml("Video 7 Agen")}</button>
+               </div>
+               ${
+                 workflowMode === "a2a_relay"
+@@ -8934,6 +8942,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
+             <button class="workflow-mode-btn ${workflowMode === "parallel" ? "active" : ""}" data-workflow-mode="parallel" type="button">${tHtml("并行")}</button>
+             <button class="workflow-mode-btn ${workflowMode === "review" ? "active" : ""}" data-workflow-mode="review" type="button">${tHtml("评审流")}</button>
+             <button class="workflow-mode-btn ${workflowMode === "a2a_relay" ? "active" : ""}" data-workflow-mode="a2a_relay" type="button">${tHtml("A2A接力")}</button>
++            <button class="workflow-mode-btn ${workflowMode === "video_production" ? "active" : ""}" data-workflow-mode="video_production" type="button">${tHtml("Video 7 Agen")}</button>
+           </div>
+           ${workflowMode === "a2a_relay" ? `
+             <div class="workflow-hops-group">
+@@ -8979,7 +8988,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
+                         );
+                         const activeTarget = selectedIdx >= 0;
+                         const orderPrefix =
+-                          workflowMode === "review" && activeTarget
++                          (workflowMode === "review" || workflowMode === "video_production") && activeTarget
+                             ? `${selectedIdx + 1}·`
+                             : "";
+                         return `
+diff --git a/src/types.ts b/src/types.ts
+index c4fe39f..913b14b 100644
+--- a/src/types.ts
++++ b/src/types.ts
+@@ -213,7 +213,7 @@ export interface GroupMemberRole {
+   cueAgentUid?: string | null;
+ }
+ 
+-export type GroupWorkflowMode = "parallel" | "review" | "a2a_relay";
++export type GroupWorkflowMode = "parallel" | "review" | "a2a_relay" | "video_production";
+ 
+ export interface GroupThreadBinding {
+   member: AccountKey;
