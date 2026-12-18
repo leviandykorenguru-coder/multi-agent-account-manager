@@ -1,0 +1,46 @@
+name: Build Windows Video Production 7 Muse
+
+on:
+  push:
+    branches:
+      - feature/video-production-7-muse-pc
+    paths:
+      - .github/workflows/windows-video-production.yml
+      - .github/patches/video-production-7-muse.patch
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x64 installer
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Apply video production feature
+        shell: bash
+        run: git apply --check .github/patches/video-production-7-muse.patch && git apply .github/patches/video-production-7-muse.patch
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+      - run: npm ci
+      - name: Fetch sing-box sidecar
+        run: node scripts/fetch-sing-box.mjs --targets x86_64-pc-windows-msvc
+      - name: Build Windows installer
+        run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.desktop.conf.json --ci
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Multi-Akun-By-Andy-Kore-v2.1.0-Video-7-Agen-Windows
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
